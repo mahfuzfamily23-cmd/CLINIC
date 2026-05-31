@@ -1,4 +1,4 @@
-import type { Appointment, Doctor, Patient, Profile, Service, WhatsAppLog } from '../types/database';
+import type { Appointment, Doctor, Patient, Profile, Service, WhatsAppLog, WhatsAppTemplate } from '../types/database';
 
 const today = new Date().toISOString().slice(0, 10);
 
@@ -42,6 +42,36 @@ export const demoProfile: Profile = {
 
 export const demoWhatsappLogs: WhatsAppLog[] = [
   { id: 'wa-1', recipient_name: 'ريم خالد', recipient_phone: '966551234567', message: 'تم تأكيد موعدك في عيادة التوازن للتغذية.', context_type: 'appointment', context_id: 'app-1', sent_by: 'demo-admin', created_at: new Date().toISOString() },
+];
+
+export const demoWhatsappTemplates: WhatsAppTemplate[] = [
+  {
+    id: 'tpl-1',
+    name: 'تأكيد موعد',
+    category: 'appointment',
+    body: 'مرحبًا {{patient_name}}\nتم تأكيد موعدك في {{clinic_name}}\nالتاريخ: {{appointment_date}}\nالوقت: {{appointment_time}}\nالطبيب: {{doctor_name}}\nالخدمة: {{service_name}}\nيرجى الحضور قبل الموعد بـ 10 دقائق.',
+    is_active: true,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: 'tpl-2',
+    name: 'تذكير قبل الموعد',
+    category: 'reminder',
+    body: 'تذكير لطيف {{patient_name}} بموعدك غدًا في {{clinic_name}} الساعة {{appointment_time}} مع {{doctor_name}}.',
+    is_active: true,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
+  {
+    id: 'tpl-3',
+    name: 'ملخص تقرير للإدارة',
+    category: 'report',
+    body: 'ملخص {{report_period}}\nإجمالي المواعيد: {{total_appointments}}\nالحضور: {{attended_count}}\nالغياب: {{no_show_count}}\nالإلغاءات: {{cancelled_count}}\nنسبة الالتزام: {{commitment_rate}}%',
+    is_active: true,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  },
 ];
 
 export function hydrateAppointments(appointments = demoAppointments): Appointment[] {

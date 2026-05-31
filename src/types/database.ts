@@ -83,6 +83,16 @@ export interface WhatsAppLog {
   created_at: string;
 }
 
+export interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  category: string;
+  body: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AppointmentFilters {
   dateFrom?: string;
   dateTo?: string;

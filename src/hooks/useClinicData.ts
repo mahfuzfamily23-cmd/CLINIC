@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { demoDoctors, demoPatients, demoProfile, demoServices, demoWhatsappLogs, hydrateAppointments } from '../lib/demoData';
+import { demoDoctors, demoPatients, demoProfile, demoServices, demoWhatsappLogs, demoWhatsappTemplates, hydrateAppointments } from '../lib/demoData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import type { Appointment, AppointmentFilters, Doctor, Patient, Profile, ReportRecord, Service, WhatsAppLog } from '../types/database';
+import type { Appointment, AppointmentFilters, Doctor, Patient, Profile, ReportRecord, Service, WhatsAppLog, WhatsAppTemplate } from '../types/database';
 
 interface ClinicData {
   profile: Profile | null;
@@ -11,6 +11,7 @@ interface ClinicData {
   doctors: Doctor[];
   services: Service[];
   whatsappLogs: WhatsAppLog[];
+  whatsappTemplates: WhatsAppTemplate[];
   reports: ReportRecord[];
   refresh: () => Promise<void>;
   saveAppointment: (payload: AppointmentFormPayload) => Promise<Appointment>;
@@ -18,6 +19,9 @@ interface ClinicData {
   deleteAppointment: (id: string) => Promise<void>;
   saveReport: (report: Omit<ReportRecord, 'id' | 'created_at' | 'created_by'>) => Promise<void>;
   saveWhatsappLog: (log: Omit<WhatsAppLog, 'id' | 'created_at' | 'sent_by'>) => Promise<void>;
+  saveWhatsappTemplate: (template: Partial<WhatsAppTemplate>) => Promise<void>;
+  deleteWhatsappTemplate: (id: string) => Promise<void>;
+  resetClinicData: (includeSetup: boolean) => Promise<void>;
   saveDoctor: (doctor: Partial<Doctor>) => Promise<void>;
   saveService: (service: Partial<Service>) => Promise<void>;
   saveProfile: (profile: Partial<Profile>) => Promise<void>;
@@ -42,6 +46,7 @@ export function useClinicData(): ClinicData {
   const [doctors, setDoctors] = useState<Doctor[]>(demoDoctors);
   const [services, setServices] = useState<Service[]>(demoServices);
   const [whatsappLogs, setWhatsappLogs] = useState<WhatsAppLog[]>(demoWhatsappLogs);
+  const [whatsappTemplates, setWhatsappTemplates] = useState<WhatsAppTemplate[]>(demoWhatsappTemplates);
   const [reports, setReports] = useState<ReportRecord[]>([]);
 
   const hydrate = useCallback((items: Appointment[], patientList = patients, doctorList = doctors, serviceList = services) => {
@@ -67,13 +72,14 @@ export function useClinicData(): ClinicData {
       setLoading(false);
       return;
     }
-    const [profileRes, doctorsRes, servicesRes, patientsRes, appointmentRes, logsRes, reportsRes] = await Promise.all([
+    const [profileRes, doctorsRes, servicesRes, patientsRes, appointmentRes, logsRes, templatesRes, reportsRes] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).single(),
       supabase.from('doctors').select('*').order('full_name'),
       supabase.from('services').select('*').order('name'),
       supabase.from('patients').select('*').order('created_at', { ascending: false }),
       supabase.from('appointments').select('*, patients(*), doctors(*), services(*)').order('appointment_date').order('appointment_time'),
       supabase.from('whatsapp_logs').select('*').order('created_at', { ascending: false }),
+      supabase.from('whatsapp_templates').select('*').order('created_at', { ascending: false }),
       supabase.from('reports').select('*').order('created_at', { ascending: false }),
     ]);
 
@@ -83,6 +89,7 @@ export function useClinicData(): ClinicData {
     if (patientsRes.data) setPatients(patientsRes.data as Patient[]);
     if (appointmentRes.data) setAppointments(appointmentRes.data as Appointment[]);
     if (logsRes.data) setWhatsappLogs(logsRes.data as WhatsAppLog[]);
+    if (templatesRes.data) setWhatsappTemplates(templatesRes.data as WhatsAppTemplate[]);
     if (reportsRes.data) setReports(reportsRes.data as ReportRecord[]);
     setLoading(false);
   }, []);
@@ -201,6 +208,55 @@ export function useClinicData(): ClinicData {
     setWhatsappLogs((current) => [{ ...log, id: crypto.randomUUID(), sent_by: profile?.id || null, created_at: new Date().toISOString() }, ...current]);
   }, [profile?.id, refresh]);
 
+  const saveWhatsappTemplate = useCallback(async (template: Partial<WhatsAppTemplate>) => {
+    const payload = {
+      name: template.name || '',
+      category: template.category || 'appointment',
+      body: template.body || '',
+      is_active: template.is_active ?? true,
+    };
+    if (isSupabaseConfigured) {
+      const query = template.id
+        ? supabase.from('whatsapp_templates').update(payload).eq('id', template.id)
+        : supabase.from('whatsapp_templates').insert(payload);
+      const { error } = await query;
+      if (error) throw error;
+      await refresh();
+      return;
+    }
+    setWhatsappTemplates((current) => template.id
+      ? current.map((item) => item.id === template.id ? { ...item, ...payload, updated_at: new Date().toISOString() } : item)
+      : [{ ...payload, id: crypto.randomUUID(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, ...current]);
+  }, [refresh]);
+
+  const deleteWhatsappTemplate = useCallback(async (id: string) => {
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.from('whatsapp_templates').delete().eq('id', id);
+      if (error) throw error;
+      await refresh();
+      return;
+    }
+    setWhatsappTemplates((current) => current.filter((template) => template.id !== id));
+  }, [refresh]);
+
+  const resetClinicData = useCallback(async (includeSetup: boolean) => {
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.rpc('reset_clinic_data', { include_setup: includeSetup });
+      if (error) throw error;
+      await refresh();
+      return;
+    }
+    setAppointments([]);
+    setPatients([]);
+    setWhatsappLogs([]);
+    setReports([]);
+    if (includeSetup) {
+      setDoctors([]);
+      setServices([]);
+      setWhatsappTemplates([]);
+    }
+  }, [refresh]);
+
   const saveDoctor = useCallback(async (doctor: Partial<Doctor>) => {
     if (isSupabaseConfigured) {
       const query = doctor.id ? supabase.from('doctors').update(doctor).eq('id', doctor.id) : supabase.from('doctors').insert(doctor);
@@ -241,6 +297,7 @@ export function useClinicData(): ClinicData {
     doctors,
     services,
     whatsappLogs,
+    whatsappTemplates,
     reports,
     refresh,
     saveAppointment,
@@ -248,10 +305,13 @@ export function useClinicData(): ClinicData {
     deleteAppointment,
     saveReport,
     saveWhatsappLog,
+    saveWhatsappTemplate,
+    deleteWhatsappTemplate,
+    resetClinicData,
     saveDoctor,
     saveService,
     saveProfile,
-  }), [appointments, deleteAppointment, doctors, loading, patients, profile, refresh, reports, saveAppointment, saveDoctor, saveProfile, saveReport, saveService, saveWhatsappLog, services, updateAppointment, whatsappLogs]);
+  }), [appointments, deleteAppointment, deleteWhatsappTemplate, doctors, loading, patients, profile, refresh, reports, resetClinicData, saveAppointment, saveDoctor, saveProfile, saveReport, saveService, saveWhatsappLog, saveWhatsappTemplate, services, updateAppointment, whatsappLogs, whatsappTemplates]);
 }
 
 export function filterAppointments(appointments: Appointment[], filters: AppointmentFilters) {

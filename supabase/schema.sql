@@ -1,5 +1,29 @@
 -- Nutrition clinic appointment system for Supabase PostgreSQL.
--- Run this file in Supabase SQL Editor, then create Auth users and map them in profiles.
+-- Run this full file in Supabase SQL Editor, then create Auth users and map them in profiles.
+-- Setup reset: this is intended for first installation or failed partial installation.
+-- It drops the clinic tables/functions/types below, then recreates them in the correct order.
+
+drop table if exists public.whatsapp_logs cascade;
+drop table if exists public.whatsapp_templates cascade;
+drop table if exists public.monthly_reports cascade;
+drop table if exists public.weekly_reports cascade;
+drop table if exists public.daily_reports cascade;
+drop table if exists public.reports cascade;
+drop table if exists public.appointments cascade;
+drop table if exists public.patients cascade;
+drop table if exists public.profiles cascade;
+drop table if exists public.services cascade;
+drop table if exists public.doctors cascade;
+
+drop function if exists public.set_updated_at() cascade;
+drop function if exists public.current_profile_role() cascade;
+drop function if exists public.current_profile_doctor_id() cascade;
+drop function if exists public.is_admin() cascade;
+drop function if exists public.can_manage_appointments() cascade;
+
+drop type if exists public.report_type cascade;
+drop type if exists public.appointment_status cascade;
+drop type if exists public.user_role cascade;
 
 create extension if not exists "uuid-ossp";
 
@@ -146,12 +170,24 @@ create table public.whatsapp_logs (
   created_at timestamptz not null default now()
 );
 
+create table public.whatsapp_templates (
+  id uuid primary key default uuid_generate_v4(),
+  name text not null,
+  category text not null default 'appointment' check (category in ('appointment', 'reminder', 'follow_up', 'report', 'management')),
+  body text not null,
+  is_active boolean not null default true,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create index idx_patients_phone on public.patients(phone);
 create index idx_appointments_date on public.appointments(appointment_date);
 create index idx_appointments_doctor_date on public.appointments(doctor_id, appointment_date);
 create index idx_appointments_status on public.appointments(status);
 create index idx_reports_period on public.reports(report_type, period_start, period_end);
 create index idx_whatsapp_logs_created on public.whatsapp_logs(created_at desc);
+create index idx_whatsapp_templates_category on public.whatsapp_templates(category, is_active);
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -167,6 +203,9 @@ create trigger patients_updated_at before update on public.patients
 for each row execute function public.set_updated_at();
 
 create trigger appointments_updated_at before update on public.appointments
+for each row execute function public.set_updated_at();
+
+create trigger whatsapp_templates_updated_at before update on public.whatsapp_templates
 for each row execute function public.set_updated_at();
 
 create or replace function public.current_profile_role()
@@ -209,6 +248,33 @@ as $$
   select public.current_profile_role() in ('admin', 'staff');
 $$;
 
+create or replace function public.reset_clinic_data(include_setup boolean default false)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if public.current_profile_role() <> 'admin' then
+    raise exception 'Only admin can reset clinic data';
+  end if;
+
+  delete from public.whatsapp_logs;
+  delete from public.monthly_reports;
+  delete from public.weekly_reports;
+  delete from public.daily_reports;
+  delete from public.reports;
+  delete from public.appointments;
+  delete from public.patients;
+
+  if include_setup then
+    delete from public.whatsapp_templates;
+    delete from public.services;
+    delete from public.doctors;
+  end if;
+end;
+$$;
+
 alter table public.doctors enable row level security;
 alter table public.services enable row level security;
 alter table public.profiles enable row level security;
@@ -219,6 +285,7 @@ alter table public.daily_reports enable row level security;
 alter table public.weekly_reports enable row level security;
 alter table public.monthly_reports enable row level security;
 alter table public.whatsapp_logs enable row level security;
+alter table public.whatsapp_templates enable row level security;
 
 create policy "active users can read doctors" on public.doctors for select using (auth.uid() is not null);
 create policy "admins manage doctors" on public.doctors for all using (public.is_admin()) with check (public.is_admin());
@@ -262,6 +329,11 @@ create policy "managers create monthly reports" on public.monthly_reports for in
 create policy "whatsapp logs visible by admin staff manager" on public.whatsapp_logs for select using (public.current_profile_role() in ('admin', 'staff', 'manager'));
 create policy "clinic users create whatsapp logs" on public.whatsapp_logs for insert with check (public.current_profile_role() in ('admin', 'staff', 'manager', 'doctor'));
 
+create policy "whatsapp templates visible by clinic users" on public.whatsapp_templates for select using (public.current_profile_role() in ('admin', 'staff', 'manager', 'doctor'));
+create policy "admin staff manage whatsapp templates" on public.whatsapp_templates for insert with check (public.current_profile_role() in ('admin', 'staff'));
+create policy "admin staff update whatsapp templates" on public.whatsapp_templates for update using (public.current_profile_role() in ('admin', 'staff')) with check (public.current_profile_role() in ('admin', 'staff'));
+create policy "admins delete whatsapp templates" on public.whatsapp_templates for delete using (public.is_admin());
+
 insert into public.doctors (id, full_name, specialty, phone, email) values
 ('00000000-0000-0000-0000-000000000101', 'د. سارة العتيبي', 'تغذية علاجية', '966501111111', 'sara@clinic.test'),
 ('00000000-0000-0000-0000-000000000102', 'د. نورة القحطاني', 'تغذية رياضية', '966502222222', 'nora@clinic.test'),
@@ -287,4 +359,21 @@ insert into public.appointments (patient_id, doctor_id, service_id, appointment_
 ('00000000-0000-0000-0000-000000000302', '00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-000000000202', current_date, '10:30', 'attended', 'متابعة وزن'),
 ('00000000-0000-0000-0000-000000000303', '00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000204', current_date, '12:00', 'pending', null),
 ('00000000-0000-0000-0000-000000000304', '00000000-0000-0000-0000-000000000103', '00000000-0000-0000-0000-000000000203', current_date, '14:00', 'cancelled', 'طلب إعادة جدولة')
+on conflict do nothing;
+
+insert into public.whatsapp_templates (id, name, category, body) values
+('00000000-0000-0000-0000-000000000401', 'تأكيد موعد', 'appointment', 'مرحبًا {{patient_name}}
+تم تأكيد موعدك في {{clinic_name}}
+التاريخ: {{appointment_date}}
+الوقت: {{appointment_time}}
+الطبيب: {{doctor_name}}
+الخدمة: {{service_name}}
+يرجى الحضور قبل الموعد بـ 10 دقائق.'),
+('00000000-0000-0000-0000-000000000402', 'تذكير قبل الموعد', 'reminder', 'تذكير لطيف {{patient_name}} بموعدك في {{clinic_name}} بتاريخ {{appointment_date}} الساعة {{appointment_time}} مع {{doctor_name}}.'),
+('00000000-0000-0000-0000-000000000403', 'ملخص تقرير للإدارة', 'report', 'ملخص {{report_period}}
+إجمالي المواعيد: {{total_appointments}}
+الحضور: {{attended_count}}
+الغياب: {{no_show_count}}
+الإلغاءات: {{cancelled_count}}
+نسبة الالتزام: {{commitment_rate}}%')
 on conflict do nothing;
